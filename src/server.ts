@@ -29,11 +29,9 @@ import notificationRoutes from "./routes/notification.routes";
 
 // ------------------------------------------------------------------
 
-logger.debug("Environment check after loading:", {
+logger.debug("Environment check:", {
   NODE_ENV: process.env.NODE_ENV,
   PORT: process.env.PORT,
-  DB_HOST: process.env.DB_HOST,
-  DB_NAME: process.env.DB_NAME,
 });
 
 // Validate JWT secrets
@@ -43,63 +41,49 @@ const app: Application = express();
 const PORT = Number(process.env.PORT) || 4021;
 
 // ------------------------------------------------------------------
-// ✅ Trust proxy (REQUIRED for Cloudflare & Coolify)
-app.set("trust proxy", 1);
+// ✅ REQUIRED for Cloudflare + Coolify
+app.set("trust proxy", true);
 
 // ------------------------------------------------------------------
 // Security headers
 app.use(helmet());
 
 // ------------------------------------------------------------------
-// ✅ HTTPS FIX (Cloudflare / SSL 526 / redirect loop fix)
-app.use((req, res, next) => {
-  if (process.env.NODE_ENV !== "production") return next();
-
-  const proto = req.headers["x-forwarded-proto"];
-
-  // Allow internal calls (health checks, curl, docker)
-  if (!proto) return next();
-
-  if (proto !== "https") {
-    return res.redirect(301, `https://${req.headers.host}${req.originalUrl}`);
-  }
-
-  next();
-});
+// ❌ DO NOT FORCE HTTPS HERE
+// Cloudflare already handles HTTPS at the edge
+// Forcing redirect here causes infinite redirect loops
 
 // ------------------------------------------------------------------
-// ✅ CORS (subdomains + curl + frontend safe)
+// ✅ CORS (Cloudflare + subdomains safe)
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow curl, Postman, server-to-server
+      // Allow curl / server-to-server
       if (!origin) return callback(null, true);
 
-      // Allow localhost in development
-      if (process.env.NODE_ENV === "development") {
-        if (
-          origin.startsWith("http://localhost") ||
-          origin.startsWith("http://127.0.0.1")
-        ) {
-          return callback(null, true);
-        }
-      }
-
-      // Allow ensmenu.com + *.ensmenu.com
       try {
         const url = new URL(origin);
+
+        // Allow main domain + subdomains
         if (
           url.hostname === "ensmenu.com" ||
           url.hostname.endsWith(".ensmenu.com")
         ) {
           return callback(null, true);
         }
+
+        // Allow localhost in dev
+        if (
+          process.env.NODE_ENV !== "production" &&
+          (url.hostname === "localhost" || url.hostname === "127.0.0.1")
+        ) {
+          return callback(null, true);
+        }
       } catch {
-        logger.warn("Invalid CORS origin:", origin);
         return callback(null, false);
       }
 
-      logger.warn(`🔴 CORS blocked: ${origin}`);
+      logger.warn(`❌ CORS blocked: ${origin}`);
       return callback(null, false);
     },
     credentials: true,
@@ -128,13 +112,13 @@ app.use(
 // ------------------------------------------------------------------
 // Request logging
 app.use((req, res, next) => {
-  logger.info(`${req.method} ${req.url} - ${req.ip}`);
+  logger.info(`${req.method} ${req.originalUrl} - ${req.ip}`);
   next();
 });
 
 // ------------------------------------------------------------------
-// Health check
-app.get("/health", (req, res) => {
+// Health check (Coolify / Cloudflare friendly)
+app.get("/health", (_req, res) => {
   res.json({
     status: "ok",
     uptime: process.uptime(),
@@ -165,23 +149,23 @@ app.use(errorHandler);
 async function startServer() {
   try {
     await ensureUploadDirectories();
-    logger.info("✅ Upload directories initialized");
+    logger.info("✅ Upload directories ready");
 
     try {
       await getPool();
-      logger.info("✅ Database connected successfully");
-    } catch (dbError) {
-      logger.error("❌ Database connection failed:", dbError);
+      logger.info("✅ Database connected");
+    } catch (err) {
+      logger.error("❌ Database connection failed:", err);
     }
 
     testEmailConnection()
-      .then(() => logger.info("✅ Email connection OK"))
+      .then(() => logger.info("✅ Email connected"))
       .catch(() => logger.warn("⚠️ Email disabled"));
 
     CleanupService.start();
     startSubscriptionScheduler();
 
-    app.listen(PORT, () => {
+    app.listen(PORT, "0.0.0.0", () => {
       logger.info(`🚀 Server running on port ${PORT}`);
       logger.info(`🌍 Environment: ${process.env.NODE_ENV}`);
     });
@@ -215,3 +199,4 @@ process.on("unhandledRejection", (reason) => {
 startServer();
 
 export default app;
+sdsadsa
